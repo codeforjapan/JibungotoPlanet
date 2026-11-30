@@ -51,12 +51,16 @@ const ActionPage: NextPage<Params> = ({ category }) => {
         router.push(`/category/${category}/completion`)
       } catch (error) {
         setLoading(false)
-        setSendError('保存できませんでした。時間をおいて、もう一度お試しください。')
+        setSendError(
+          '保存できませんでした。時間をおいて、もう一度お試しください。'
+        )
         console.log(error)
       }
     } else {
       setLoading(false)
-      setSendError('保存できませんでした。時間をおいて、もう一度お試しください。')
+      setSendError(
+        '保存できませんでした。時間をおいて、もう一度お試しください。'
+      )
     }
   }
 

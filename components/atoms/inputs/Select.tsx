@@ -24,7 +24,8 @@ const SelectBox: FC<Props> = ({
   }, [options])
 
   const handleChange = (v: string) => {
-    if (returnValueType === 'number') {
+    // 「選択してください。」は未回答のまま（数値にすると 0 になり、保存できない値を送ってしまう）
+    if (returnValueType === 'number' && v !== '') {
       onChange(Number(v))
     } else {
       onChange(v)

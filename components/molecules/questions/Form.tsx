@@ -4,7 +4,6 @@ import { Box, Heading, Text } from '@chakra-ui/react'
 import { Controller, FieldErrors, useForm } from 'react-hook-form'
 import DatasourceFooter from 'components/DatasourceFooter'
 import { useProfile } from 'hooks/profile'
-import { useAnswerController } from 'hooks/questions'
 import { Answer, bypassedKeys, withoutKeys } from 'utils/answers'
 import { toBoolean } from 'utils/datatype'
 import QuestionHeader from './QuestionHeader'
@@ -18,6 +17,9 @@ type Props = {
   questionPage: Questions.Page
 }
 
+// プロフィールの読み込みが終わっていない、または読み込めなかったとき
+const PROFILE_ERROR_MESSAGE =
+  '回答を保存できませんでした。時間をおいて、ページを読み込み直してください。'
 const SEND_ERROR_MESSAGE =
   '回答を保存できませんでした。入力内容を確かめて、もう一度お試しください。'
 
@@ -30,10 +32,6 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
   const skippingRef = useRef(false)
 
   const router = useRouter()
-  const { setNewAnswer } = useAnswerController({
-    category: questionPage.category
-  })
-
   const defautValues: { [key: string]: string | number | undefined } = {}
   for (const question of questionPage.questions) {
     defautValues[question.key] = ''
@@ -50,7 +48,7 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
   } = useForm({ defaultValues: defautValues })
 
   const submit = async (formData: any) => {
-    // フォームには前に表示したページの値も残っている（ヘッダーの「戻る」で戻ったページの値は空のまま）ので、今のページの項目だけを使う
+    // フォームには前に表示したページの値も残っている（ヘッダーの「戻る」で離れたページの値は空のまま残る）ので、今のページの項目だけを使う
     let data: Answer = {}
     for (const key of questionKeys) {
       data[key] = formData[key]
@@ -64,7 +62,7 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
       await sendData(data)
     } catch (error) {
       console.log(error)
-      setSendError(SEND_ERROR_MESSAGE)
+      setSendError(profile ? SEND_ERROR_MESSAGE : PROFILE_ERROR_MESSAGE)
       return
     }
 
@@ -178,13 +176,14 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
       )
     } catch (error) {
       console.log(error)
-      setSendError(SEND_ERROR_MESSAGE)
+      setSendError(profile ? SEND_ERROR_MESSAGE : PROFILE_ERROR_MESSAGE)
       return
     } finally {
       skippingRef.current = false
       setIsSkipping(false)
     }
     setIsTransitioning(true)
+    // スキップ先は質問ページだけ（skipToPageUid に result を指定するページはない）
     router.push(`/category/${questionPage.category}/questions/${nextPageUid}`)
   }
 
