@@ -22,6 +22,7 @@ const ActionPage: NextPage<Params> = ({ category }) => {
   const router = useRouter()
   const actions = useActions()
   const [loading, setLoading] = useState<boolean>(false)
+  const [sendError, setSendError] = useState('')
   const [categorizeActions, setCategorizeActions] = useState<Actions.Action[]>(
     []
   )
@@ -34,18 +35,15 @@ const ActionPage: NextPage<Params> = ({ category }) => {
 
   const completeActions = async () => {
     await setLoading(true)
+    setSendError('')
     const actionIntensityRates = categorizeActions.map(
       (action) => action.actionIntensityRate
     )
     if (profile) {
-      const newProfile = Object.assign({}, profile)
-      // @ts-ignore
-      newProfile.actionIntensityRates = actionIntensityRates
-
       try {
+        // 実施率だけを送る（回答も送ると、別のタブなどで保存した新しい回答を古い値で上書きしてしまう）
         const { data } = await api.put(`/profiles/${profile?.id}`, {
-          ...profile,
-          ...newProfile,
+          actionIntensityRates,
           estimate: true
         })
 
@@ -53,8 +51,16 @@ const ActionPage: NextPage<Params> = ({ category }) => {
         router.push(`/category/${category}/completion`)
       } catch (error) {
         setLoading(false)
+        setSendError(
+          '保存できませんでした。時間をおいて、もう一度お試しください。'
+        )
         console.log(error)
       }
+    } else {
+      setLoading(false)
+      setSendError(
+        '保存できませんでした。時間をおいて、もう一度お試しください。'
+      )
     }
   }
 
@@ -144,6 +150,7 @@ const ActionPage: NextPage<Params> = ({ category }) => {
         <ActionCompleteBtn
           onClick={completeActions}
           disabled={loading}
+          error={sendError}
         />
       </Box>
     </QuestionContainer>

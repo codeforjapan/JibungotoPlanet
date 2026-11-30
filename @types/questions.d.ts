@@ -19,6 +19,7 @@ declare namespace Questions {
     description?: string //説明
     subDescription?: string //補足説明
     unitText?: string //テキストフィールドの右側にある「km/年」みたいな単位表記
+    max?: number //数値で入力できる上限（バックエンドの validate と同じ値）
     options?: Questions.QuestionOption[] //回答のオプション
     returnValueType?: ReturnValueType //フォームインプット入力時のデータ形式
   }

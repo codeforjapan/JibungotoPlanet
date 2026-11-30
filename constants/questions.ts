@@ -166,7 +166,8 @@ export const MOBILITY_QUESTION_PAGES: Questions.Page[] = [
         key: 'privateCarAnnualMileage',
         description: '入力例）自動車保険料の支払いで申告した距離',
         unitText: 'km/年',
-        answerType: 'numeric'
+        answerType: 'numeric',
+        max: 100000
       }
     ]
   },
@@ -184,24 +185,28 @@ export const MOBILITY_QUESTION_PAGES: Questions.Page[] = [
         key: 'trainWeeklyTravelingTime',
         description: '鉄道（地下鉄、在来線など）',
         answerType: 'numeric',
+        max: 24 * 7,
         unitText: '時間/週'
       },
       {
         key: 'busWeeklyTravelingTime',
         description: 'バス',
         answerType: 'numeric',
+        max: 24 * 7,
         unitText: '時間/週'
       },
       {
         key: 'motorbikeWeeklyTravelingTime',
         description: 'バイク（原付含む）',
         answerType: 'numeric',
+        max: 24 * 7,
         unitText: '時間/週'
       },
       {
         key: 'otherCarWeeklyTravelingTime',
         description: 'タクシー、レンタカー、カーシェア',
         answerType: 'numeric',
+        max: 24 * 7,
         unitText: '時間/週'
       }
     ]
@@ -258,36 +263,42 @@ export const MOBILITY_QUESTION_PAGES: Questions.Page[] = [
         key: 'trainAnnualTravelingTime',
         description: '鉄道（地下鉄、在来線など）',
         answerType: 'numeric',
+        max: 24 * 365,
         unitText: '時間/年'
       },
       {
         key: 'busAnnualTravelingTime',
         description: 'バス',
         answerType: 'numeric',
+        max: 24 * 365,
         unitText: '時間/年'
       },
       {
         key: 'motorbikeAnnualTravelingTime',
         description: 'バイク（原付含む）',
         answerType: 'numeric',
+        max: 24 * 365,
         unitText: '時間/年'
       },
       {
         key: 'otherCarAnnualTravelingTime',
         description: 'タクシー、レンタカー、カーシェア',
         answerType: 'numeric',
+        max: 24 * 365,
         unitText: '時間/年'
       },
       {
         key: 'airplaneAnnualTravelingTime',
         description: '飛行機（国内・国際線）',
         answerType: 'numeric',
+        max: 24 * 365,
         unitText: '時間/年'
       },
       {
         key: 'ferryAnnualTravelingTime',
         description: 'フェリー路線',
         answerType: 'numeric',
+        max: 24 * 365,
         unitText: '時間/年'
       }
     ],
@@ -890,6 +901,7 @@ export const HOUSING_QUESTION_PAGES: Questions.Page[] = [
       {
         key: 'electricityMonthlyConsumption',
         answerType: 'numeric',
+        max: 10000,
         unitText: 'kWh'
       },
       {
@@ -1007,6 +1019,7 @@ export const HOUSING_QUESTION_PAGES: Questions.Page[] = [
       {
         key: 'gasMonthlyConsumption',
         answerType: 'numeric',
+        max: 1000,
         unitText: '㎥'
       },
       {
@@ -1102,11 +1115,13 @@ export const HOUSING_QUESTION_PAGES: Questions.Page[] = [
       {
         key: 'keroseneMonthlyConsumption',
         answerType: 'numeric',
+        max: 1000,
         unitText: 'リットル/月'
       },
       {
         key: 'keroseneMonthCount',
         answerType: 'numeric',
+        max: 12,
         unitText: 'ヶ月/年'
       }
     ]
