@@ -1,16 +1,11 @@
-import { FC, useCallback, useEffect, useMemo, useState } from 'react'
+import { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/router'
 import { Box, Heading, Text } from '@chakra-ui/react'
 import { Controller, FieldErrors, useForm } from 'react-hook-form'
 import DatasourceFooter from 'components/DatasourceFooter'
-import {
-  FOOD_QUESTION_PAGES,
-  HOUSING_QUESTION_PAGES,
-  MOBILITY_QUESTION_PAGES,
-  OTHER_QUESTION_PAGES
-} from 'constants/questions'
 import { useProfile } from 'hooks/profile'
 import { useAnswerController } from 'hooks/questions'
+import { Answer, bypassedKeys, withoutKeys } from 'utils/answers'
 import { toBoolean } from 'utils/datatype'
 import QuestionHeader from './QuestionHeader'
 import api from '../../../utils/api'
@@ -23,41 +18,16 @@ type Props = {
   questionPage: Questions.Page
 }
 
-type Answer = { [key: string]: any }
-
 const SEND_ERROR_MESSAGE =
   '回答を保存できませんでした。入力内容を確かめて、もう一度お試しください。'
-
-const QUESTION_PAGES: { [category: string]: Questions.Page[] } = {
-  mobility: MOBILITY_QUESTION_PAGES,
-  housing: HOUSING_QUESTION_PAGES,
-  food: FOOD_QUESTION_PAGES,
-  other: OTHER_QUESTION_PAGES
-}
-
-// スキップしたときに消す項目。スキップしたページから、スキップ先に着くまでの既定の順路にあるページの項目
-// （例: 移動の mq6 をスキップしたら、mq6 と mq7 の移動時間と hasTravelingTime を消す）
-const skippedKeys = (page: Questions.Page) => {
-  const pages = QUESTION_PAGES[page.category] || []
-  const keys: string[] = []
-  let current: Questions.Page | undefined = page
-  for (let i = 0; current && i < pages.length; i++) {
-    if (current.uid === page.skipToPageUid) break
-    keys.push(...current.questions.map((q) => q.key))
-    if (current.beforeSubmitProcess) {
-      keys.push(...Object.keys(current.beforeSubmitProcess({})))
-    }
-    if (current.isLast) break
-    const nextUid: string = current.defaultNextPageUid
-    current = pages.find((p) => p.uid === nextUid)
-  }
-  return keys
-}
 
 const QuestionForm: FC<Props> = ({ questionPage }) => {
   const { profile, setProfile, userInfoDone } = useProfile()
   const [isTransitioning, setIsTransitioning] = useState(false)
   const [sendError, setSendError] = useState('')
+  const [isSkipping, setIsSkipping] = useState(false)
+  // 二度押しで2回保存しないように、描画を待たずに判定する
+  const skippingRef = useRef(false)
 
   const router = useRouter()
   const { setNewAnswer } = useAnswerController({
@@ -155,7 +125,8 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
   // （ほかのカテゴリや属性も送ると、別のタブなどで保存した新しい回答を古い値で上書きしてしまう）
   const putAnswer = useCallback(
     async (answer: Answer, estimate: boolean) => {
-      if (!profile) return
+      // 読み込む前に送ると回答が保存されないまま次へ進んでしまうので、失敗として扱う
+      if (!profile) throw new Error('profile is not loaded')
       const { data } = await api.put(`/profiles/${profile.id}`, {
         [sendDataParamsKey]: answer,
         estimate
@@ -174,9 +145,12 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
   const sendData = useCallback(
     async (data: Answer) => {
       let nextPageUid = nextQuestionUid(data)
-      // 保存済みの回答に、今のページの項目を重ねる
+      // 保存済みの回答に今のページの項目を重ね、分岐で通らなくなったページの項目を消す
       await putAnswer(
-        { ...savedAnswer, ...data },
+        withoutKeys(
+          { ...savedAnswer, ...data },
+          bypassedKeys(questionPage, nextPageUid, false)
+        ),
         questionPage.isLast || nextPageUid === 'result' ? true : false
       )
     },
@@ -185,29 +159,33 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
 
   const skipQuestion = async () => {
     const nextPageUid = questionPage.skipToPageUid
-    if (!nextPageUid) return
-    // 前に答えた値が計算に使われないように、スキップした項目を消して保存する
-    const answer = { ...savedAnswer }
-    for (const key of skippedKeys(questionPage)) {
-      delete answer[key]
+    if (
+      !nextPageUid ||
+      isSubmitting ||
+      skippingRef.current ||
+      isTransitioning
+    ) {
+      return
     }
+    skippingRef.current = true
     setSendError('')
+    setIsSkipping(true)
     try {
-      await putAnswer(answer, nextPageUid === 'result')
+      // 前に答えた値が計算に使われないように、スキップした項目を消して保存する
+      await putAnswer(
+        withoutKeys(savedAnswer, bypassedKeys(questionPage, nextPageUid, true)),
+        false
+      )
     } catch (error) {
       console.log(error)
       setSendError(SEND_ERROR_MESSAGE)
       return
+    } finally {
+      skippingRef.current = false
+      setIsSkipping(false)
     }
-    if (nextPageUid === 'result') {
-      if (!userInfoDone) {
-        router.push(`/userinfo?category=${questionPage.category}`)
-        return
-      }
-      router.push(`/category/${questionPage.category}/result`)
-    } else {
-      router.push(`/category/${questionPage.category}/questions/${nextPageUid}`)
-    }
+    setIsTransitioning(true)
+    router.push(`/category/${questionPage.category}/questions/${nextPageUid}`)
   }
 
   const QuestionInput: FC<{
@@ -232,6 +210,7 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
           <>
             <SelectBox
               onChange={onChange}
+              value={value ?? ''}
               options={selectOptions}
               disabled={isSubmitting}
               returnValueType={question.returnValueType}
@@ -317,7 +296,7 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
           </Text>
         )}
       </Box>
-      <form onSubmit={handleSubmit(submit)}>
+      <form onSubmit={handleSubmit(submit, () => setSendError(''))}>
         <Box pb="30px">
           {questionPage.questions.map((question) => (
             <Box key={question.key} mb={5}>
@@ -386,7 +365,7 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
             isNext
             width="90%"
             margin="0 auto 20px"
-            isLoading={isSubmitting || isTransitioning}
+            isLoading={isSubmitting || isSkipping || isTransitioning}
           >
             次へ進む
           </BasicButton>

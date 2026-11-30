@@ -1,6 +1,6 @@
-import { FC, useCallback } from 'react'
+import { FC, useCallback, useState } from 'react'
 import { useRouter } from 'next/router'
-import { Box, Heading } from '@chakra-ui/react'
+import { Box, Heading, Text } from '@chakra-ui/react'
 import { Controller, useForm } from 'react-hook-form'
 import BasicButton from 'components/atoms/buttons/Basic'
 import SelectBox from 'components/atoms/inputs/Select'
@@ -20,6 +20,7 @@ const UserinfoForm: FC = () => {
   const { category } = router.query
 
   const { profile, setProfile } = useProfile()
+  const [sendError, setSendError] = useState('')
 
   const {
     control,
@@ -31,7 +32,13 @@ const UserinfoForm: FC = () => {
 
   const submit = useCallback(
     async (formData: FormData) => {
-      if (!profile) return
+      setSendError('')
+      if (!profile) {
+        setSendError(
+          '保存できませんでした。時間をおいて、もう一度お試しください。'
+        )
+        return
+      }
       if (!formData.gender) delete formData.gender
       if (!formData.age) delete formData.age
       if (!formData.region) delete formData.region
@@ -44,6 +51,9 @@ const UserinfoForm: FC = () => {
         setProfile(data)
         router.push(`/category/${category}/result`)
       } catch (error) {
+        setSendError(
+          '保存できませんでした。時間をおいて、もう一度お試しください。'
+        )
         console.log(error)
       }
     },
@@ -147,6 +157,11 @@ const UserinfoForm: FC = () => {
           >
             スキップする
           </Box>
+          {sendError && (
+            <Text mb={3} fontSize="14px" color="red.300">
+              {sendError}
+            </Text>
+          )}
           <BasicButton
             type="submit"
             theme="brandPrimary"
