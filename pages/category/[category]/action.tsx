@@ -38,14 +38,10 @@ const ActionPage: NextPage<Params> = ({ category }) => {
       (action) => action.actionIntensityRate
     )
     if (profile) {
-      const newProfile = Object.assign({}, profile)
-      // @ts-ignore
-      newProfile.actionIntensityRates = actionIntensityRates
-
       try {
+        // 実施率だけを送る（回答も送ると、別のタブなどで保存した新しい回答を古い値で上書きしてしまう）
         const { data } = await api.put(`/profiles/${profile?.id}`, {
-          ...profile,
-          ...newProfile,
+          actionIntensityRates,
           estimate: true
         })
 

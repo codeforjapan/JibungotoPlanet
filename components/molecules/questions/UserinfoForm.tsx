@@ -36,8 +36,8 @@ const UserinfoForm: FC = () => {
       if (!formData.age) delete formData.age
       if (!formData.region) delete formData.region
       try {
+        // 入力した属性だけを送る（回答も送ると、別のタブなどで保存した新しい回答を古い値で上書きしてしまう）
         const { data } = await api.put(`/profiles/${profile?.id}`, {
-          ...profile,
           ...formData,
           estimate: true
         })

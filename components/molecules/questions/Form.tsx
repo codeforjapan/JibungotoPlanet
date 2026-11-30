@@ -3,6 +3,12 @@ import { useRouter } from 'next/router'
 import { Box, Heading, Text } from '@chakra-ui/react'
 import { Controller, FieldErrors, useForm } from 'react-hook-form'
 import DatasourceFooter from 'components/DatasourceFooter'
+import {
+  FOOD_QUESTION_PAGES,
+  HOUSING_QUESTION_PAGES,
+  MOBILITY_QUESTION_PAGES,
+  OTHER_QUESTION_PAGES
+} from 'constants/questions'
 import { useProfile } from 'hooks/profile'
 import { useAnswerController } from 'hooks/questions'
 import { toBoolean } from 'utils/datatype'
@@ -17,13 +23,41 @@ type Props = {
   questionPage: Questions.Page
 }
 
-interface SendParams extends Profile.Profile {
-  estimate: boolean
+type Answer = { [key: string]: any }
+
+const SEND_ERROR_MESSAGE =
+  '回答を保存できませんでした。入力内容を確かめて、もう一度お試しください。'
+
+const QUESTION_PAGES: { [category: string]: Questions.Page[] } = {
+  mobility: MOBILITY_QUESTION_PAGES,
+  housing: HOUSING_QUESTION_PAGES,
+  food: FOOD_QUESTION_PAGES,
+  other: OTHER_QUESTION_PAGES
+}
+
+// スキップしたときに消す項目。スキップしたページから、スキップ先に着くまでの既定の順路にあるページの項目
+// （例: 移動の mq6 をスキップしたら、mq6 と mq7 の移動時間と hasTravelingTime を消す）
+const skippedKeys = (page: Questions.Page) => {
+  const pages = QUESTION_PAGES[page.category] || []
+  const keys: string[] = []
+  let current: Questions.Page | undefined = page
+  for (let i = 0; current && i < pages.length; i++) {
+    if (current.uid === page.skipToPageUid) break
+    keys.push(...current.questions.map((q) => q.key))
+    if (current.beforeSubmitProcess) {
+      keys.push(...Object.keys(current.beforeSubmitProcess({})))
+    }
+    if (current.isLast) break
+    const nextUid: string = current.defaultNextPageUid
+    current = pages.find((p) => p.uid === nextUid)
+  }
+  return keys
 }
 
 const QuestionForm: FC<Props> = ({ questionPage }) => {
   const { profile, setProfile, userInfoDone } = useProfile()
   const [isTransitioning, setIsTransitioning] = useState(false)
+  const [sendError, setSendError] = useState('')
 
   const router = useRouter()
   const { setNewAnswer } = useAnswerController({
@@ -45,13 +79,26 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
     formState: { isSubmitting }
   } = useForm({ defaultValues: defautValues })
 
-  const submit = async (data: any) => {
-    try {
-      if (questionPage.beforeSubmitProcess) {
-        data = questionPage.beforeSubmitProcess(data)
-      }
+  const submit = async (formData: any) => {
+    // フォームには前に表示したページの値も残っている（ヘッダーの「戻る」で戻ったページの値は空のまま）ので、今のページの項目だけを使う
+    let data: Answer = {}
+    for (const key of questionKeys) {
+      data[key] = formData[key]
+    }
+    if (questionPage.beforeSubmitProcess) {
+      data = questionPage.beforeSubmitProcess(data)
+    }
 
+    setSendError('')
+    try {
       await sendData(data)
+    } catch (error) {
+      console.log(error)
+      setSendError(SEND_ERROR_MESSAGE)
+      return
+    }
+
+    try {
       let nextPageUid = nextQuestionUid(data)
 
       setIsTransitioning(true)
@@ -73,6 +120,7 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
 
   useEffect(() => {
     setIsTransitioning(false)
+    setSendError('')
   }, [router.asPath])
 
   const sendDataParamsKey = useMemo(() => {
@@ -103,36 +151,61 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
     [questionKeys, questionPage]
   )
 
-  const sendData = useCallback(
-    async (data: any) => {
-      let nextPageUid = nextQuestionUid(data)
+  // 編集中のカテゴリの回答だけを送る
+  // （ほかのカテゴリや属性も送ると、別のタブなどで保存した新しい回答を古い値で上書きしてしまう）
+  const putAnswer = useCallback(
+    async (answer: Answer, estimate: boolean) => {
       if (!profile) return
-      const params: SendParams = {
-        ...profile,
-        [sendDataParamsKey]: data,
-        estimate: questionPage.isLast || nextPageUid === 'result' ? true : false
-      }
-      try {
-        const { data } = await api.put(`/profiles/${profile?.id}`, params)
-        setProfile(data)
-      } catch (error) {
-        console.log(error)
-      }
+      const { data } = await api.put(`/profiles/${profile.id}`, {
+        [sendDataParamsKey]: answer,
+        estimate
+      })
+      setProfile(data)
     },
-    [profile, questionPage, nextQuestionUid, sendDataParamsKey, setProfile]
+    [profile, sendDataParamsKey, setProfile]
+  )
+
+  const savedAnswer: Answer = useMemo(
+    () =>
+      (profile && profile[sendDataParamsKey as keyof Profile.Profile]) || {},
+    [profile, sendDataParamsKey]
+  )
+
+  const sendData = useCallback(
+    async (data: Answer) => {
+      let nextPageUid = nextQuestionUid(data)
+      // 保存済みの回答に、今のページの項目を重ねる
+      await putAnswer(
+        { ...savedAnswer, ...data },
+        questionPage.isLast || nextPageUid === 'result' ? true : false
+      )
+    },
+    [savedAnswer, questionPage, nextQuestionUid, putAnswer]
   )
 
   const skipQuestion = async () => {
     const nextPageUid = questionPage.skipToPageUid
+    if (!nextPageUid) return
+    // 前に答えた値が計算に使われないように、スキップした項目を消して保存する
+    const answer = { ...savedAnswer }
+    for (const key of skippedKeys(questionPage)) {
+      delete answer[key]
+    }
+    setSendError('')
+    try {
+      await putAnswer(answer, nextPageUid === 'result')
+    } catch (error) {
+      console.log(error)
+      setSendError(SEND_ERROR_MESSAGE)
+      return
+    }
     if (nextPageUid === 'result') {
-      const { data } = await api.get(`/profiles/${profile?.id}`)
-      setProfile(data)
       if (!userInfoDone) {
         router.push(`/userinfo?category=${questionPage.category}`)
         return
       }
       router.push(`/category/${questionPage.category}/result`)
-    } else if (nextPageUid) {
+    } else {
       router.push(`/category/${questionPage.category}/questions/${nextPageUid}`)
     }
   }
@@ -214,12 +287,21 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
     }
   }
 
-  const validateFormInput = (v: any) => {
+  const validateFormInput = (question: Questions.Question, v: any) => {
     if (v === '' || v === undefined || v === null) {
       return 'すべての項目が入力必須です。'
-    } else {
-      return true
     }
+    if (typeof v === 'number' && v < 0) {
+      return '0以上で入力してください。'
+    }
+    if (
+      typeof v === 'number' &&
+      question.max !== undefined &&
+      v > question.max
+    ) {
+      return `${question.max.toLocaleString()}${question.unitText ?? ''}以下で入力してください。`
+    }
+    return true
   }
 
   return (
@@ -253,7 +335,7 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
                 control={control}
                 name={question.key}
                 rules={{
-                  validate: (v) => validateFormInput(v)
+                  validate: (v) => validateFormInput(question, v)
                 }}
                 render={({
                   field: { value, onChange },
@@ -291,6 +373,11 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
               onClick={() => skipQuestion()}
             >
               分からないのでスキップする
+            </Text>
+          )}
+          {sendError && (
+            <Text mb={3} fontSize="14px" color="red.300">
+              {sendError}
             </Text>
           )}
           <BasicButton
