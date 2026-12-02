@@ -1,10 +1,10 @@
-import { FC, useCallback, useEffect, useMemo, useState } from 'react'
+import { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/router'
 import { Box, Heading, Text } from '@chakra-ui/react'
 import { Controller, FieldErrors, useForm } from 'react-hook-form'
 import DatasourceFooter from 'components/DatasourceFooter'
 import { useProfile } from 'hooks/profile'
-import { useAnswerController } from 'hooks/questions'
+import { Answer, bypassedKeys, withoutKeys } from 'utils/answers'
 import { toBoolean } from 'utils/datatype'
 import QuestionHeader from './QuestionHeader'
 import api from '../../../utils/api'
@@ -17,19 +17,21 @@ type Props = {
   questionPage: Questions.Page
 }
 
-interface SendParams extends Profile.Profile {
-  estimate: boolean
-}
+// プロフィールの読み込みが終わっていない、または読み込めなかったとき
+const PROFILE_ERROR_MESSAGE =
+  '回答を保存できませんでした。時間をおいて、ページを読み込み直してください。'
+const SEND_ERROR_MESSAGE =
+  '回答を保存できませんでした。入力内容を確かめて、もう一度お試しください。'
 
 const QuestionForm: FC<Props> = ({ questionPage }) => {
   const { profile, setProfile, userInfoDone } = useProfile()
   const [isTransitioning, setIsTransitioning] = useState(false)
+  const [sendError, setSendError] = useState('')
+  const [isSkipping, setIsSkipping] = useState(false)
+  // 二度押しで2回保存しないように、描画を待たずに判定する
+  const skippingRef = useRef(false)
 
   const router = useRouter()
-  const { setNewAnswer } = useAnswerController({
-    category: questionPage.category
-  })
-
   const defautValues: { [key: string]: string | number | undefined } = {}
   for (const question of questionPage.questions) {
     defautValues[question.key] = ''
@@ -45,13 +47,26 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
     formState: { isSubmitting }
   } = useForm({ defaultValues: defautValues })
 
-  const submit = async (data: any) => {
-    try {
-      if (questionPage.beforeSubmitProcess) {
-        data = questionPage.beforeSubmitProcess(data)
-      }
+  const submit = async (formData: any) => {
+    // フォームには前に表示したページの値も残っている（ヘッダーの「戻る」で離れたページの値は空のまま残る）ので、今のページの項目だけを使う
+    let data: Answer = {}
+    for (const key of questionKeys) {
+      data[key] = formData[key]
+    }
+    if (questionPage.beforeSubmitProcess) {
+      data = questionPage.beforeSubmitProcess(data)
+    }
 
+    setSendError('')
+    try {
       await sendData(data)
+    } catch (error) {
+      console.log(error)
+      setSendError(profile ? SEND_ERROR_MESSAGE : PROFILE_ERROR_MESSAGE)
+      return
+    }
+
+    try {
       let nextPageUid = nextQuestionUid(data)
 
       setIsTransitioning(true)
@@ -73,6 +88,7 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
 
   useEffect(() => {
     setIsTransitioning(false)
+    setSendError('')
   }, [router.asPath])
 
   const sendDataParamsKey = useMemo(() => {
@@ -103,38 +119,72 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
     [questionKeys, questionPage]
   )
 
-  const sendData = useCallback(
-    async (data: any) => {
-      let nextPageUid = nextQuestionUid(data)
-      if (!profile) return
-      const params: SendParams = {
-        ...profile,
-        [sendDataParamsKey]: data,
-        estimate: questionPage.isLast || nextPageUid === 'result' ? true : false
-      }
-      try {
-        const { data } = await api.put(`/profiles/${profile?.id}`, params)
-        setProfile(data)
-      } catch (error) {
-        console.log(error)
-      }
+  // 編集中のカテゴリの回答だけを送る
+  // （ほかのカテゴリや属性も送ると、別のタブなどで保存した新しい回答を古い値で上書きしてしまう）
+  const putAnswer = useCallback(
+    async (answer: Answer, estimate: boolean) => {
+      // 読み込む前に送ると回答が保存されないまま次へ進んでしまうので、失敗として扱う
+      if (!profile) throw new Error('profile is not loaded')
+      const { data } = await api.put(`/profiles/${profile.id}`, {
+        [sendDataParamsKey]: answer,
+        estimate
+      })
+      setProfile(data)
     },
-    [profile, questionPage, nextQuestionUid, sendDataParamsKey, setProfile]
+    [profile, sendDataParamsKey, setProfile]
+  )
+
+  const savedAnswer: Answer = useMemo(
+    () =>
+      (profile && profile[sendDataParamsKey as keyof Profile.Profile]) || {},
+    [profile, sendDataParamsKey]
+  )
+
+  const sendData = useCallback(
+    async (data: Answer) => {
+      let nextPageUid = nextQuestionUid(data)
+      // 保存済みの回答に今のページの項目を重ね、分岐で通らなくなったページの項目を消す
+      await putAnswer(
+        withoutKeys(
+          { ...savedAnswer, ...data },
+          bypassedKeys(questionPage, nextPageUid, false)
+        ),
+        questionPage.isLast || nextPageUid === 'result' ? true : false
+      )
+    },
+    [savedAnswer, questionPage, nextQuestionUid, putAnswer]
   )
 
   const skipQuestion = async () => {
     const nextPageUid = questionPage.skipToPageUid
-    if (nextPageUid === 'result') {
-      const { data } = await api.get(`/profiles/${profile?.id}`)
-      setProfile(data)
-      if (!userInfoDone) {
-        router.push(`/userinfo?category=${questionPage.category}`)
-        return
-      }
-      router.push(`/category/${questionPage.category}/result`)
-    } else if (nextPageUid) {
-      router.push(`/category/${questionPage.category}/questions/${nextPageUid}`)
+    if (
+      !nextPageUid ||
+      isSubmitting ||
+      skippingRef.current ||
+      isTransitioning
+    ) {
+      return
     }
+    skippingRef.current = true
+    setSendError('')
+    setIsSkipping(true)
+    try {
+      // 前に答えた値が計算に使われないように、スキップした項目を消して保存する
+      await putAnswer(
+        withoutKeys(savedAnswer, bypassedKeys(questionPage, nextPageUid, true)),
+        false
+      )
+    } catch (error) {
+      console.log(error)
+      setSendError(profile ? SEND_ERROR_MESSAGE : PROFILE_ERROR_MESSAGE)
+      return
+    } finally {
+      skippingRef.current = false
+      setIsSkipping(false)
+    }
+    setIsTransitioning(true)
+    // スキップ先は質問ページだけ（skipToPageUid に result を指定するページはない）
+    router.push(`/category/${questionPage.category}/questions/${nextPageUid}`)
   }
 
   const QuestionInput: FC<{
@@ -159,6 +209,7 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
           <>
             <SelectBox
               onChange={onChange}
+              value={value ?? ''}
               options={selectOptions}
               disabled={isSubmitting}
               returnValueType={question.returnValueType}
@@ -214,12 +265,21 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
     }
   }
 
-  const validateFormInput = (v: any) => {
+  const validateFormInput = (question: Questions.Question, v: any) => {
     if (v === '' || v === undefined || v === null) {
       return 'すべての項目が入力必須です。'
-    } else {
-      return true
     }
+    if (typeof v === 'number' && v < 0) {
+      return '0以上で入力してください。'
+    }
+    if (
+      typeof v === 'number' &&
+      question.max !== undefined &&
+      v > question.max
+    ) {
+      return `${question.max.toLocaleString()}${question.unitText ?? ''}以下で入力してください。`
+    }
+    return true
   }
 
   return (
@@ -235,7 +295,7 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
           </Text>
         )}
       </Box>
-      <form onSubmit={handleSubmit(submit)}>
+      <form onSubmit={handleSubmit(submit, () => setSendError(''))}>
         <Box pb="30px">
           {questionPage.questions.map((question) => (
             <Box key={question.key} mb={5}>
@@ -253,7 +313,7 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
                 control={control}
                 name={question.key}
                 rules={{
-                  validate: (v) => validateFormInput(v)
+                  validate: (v) => validateFormInput(question, v)
                 }}
                 render={({
                   field: { value, onChange },
@@ -293,13 +353,18 @@ const QuestionForm: FC<Props> = ({ questionPage }) => {
               分からないのでスキップする
             </Text>
           )}
+          {sendError && (
+            <Text mb={3} fontSize="14px" color="red.300">
+              {sendError}
+            </Text>
+          )}
           <BasicButton
             type="submit"
             theme="brandPrimary"
             isNext
             width="90%"
             margin="0 auto 20px"
-            isLoading={isSubmitting || isTransitioning}
+            isLoading={isSubmitting || isSkipping || isTransitioning}
           >
             次へ進む
           </BasicButton>
